@@ -6,6 +6,7 @@ const MAX_WEAPON_SET_COUNT = 9;
 const ITEM_DRAG_MIME = "application/x-action-hud-item";
 const SLOT_DRAG_MIME = "application/x-action-hud-slot";
 const DEFAULT_POSITION = { left: 50, bottom: 12 };
+const DAS_HELP_MARK_QUERY = `${MODULE_ID}.applyDasHelpMark`;
 
 let hudRoot = null;
 let activeActor = null;
@@ -76,6 +77,8 @@ Hooks.once("ready", () => {
   }
   gmMode = Boolean(game.user.isGM && !getControlledOwnedToken());
   registerRefreshHooks();
+  CONFIG.queries ??= {};
+  CONFIG.queries[DAS_HELP_MARK_QUERY] = applyDasHelpMarkAsGM;
   registerShoveDefenseSocket();
   registerShoveRollFastForwardWrapper();
   game.modules.get(MODULE_ID).api = { ...(game.modules.get(MODULE_ID).api ?? {}), refreshExternalReadouts: () => queueRefresh("readouts") };
@@ -172,8 +175,10 @@ function registerRefreshHooks() {
     const changedFields = changes ?? {};
     if (Object.prototype.hasOwnProperty.call(changedFields, "actorId") || Object.prototype.hasOwnProperty.call(changedFields, "actorLink")) {
       queueRefresh("all");
-    } else if (Object.prototype.hasOwnProperty.call(changedFields, "movementAction")) queueRefresh("movement");
-    else queueRefresh("context");
+    } else if (Object.prototype.hasOwnProperty.call(changedFields, "movementAction")) queueRefresh("movement", "favorites");
+    // Token movement can change DAS movement budgets and other action availability
+    // even when no actor field changes. Coalesce the frequent position updates.
+    else queueRefresh("favorites", "movement");
   });
   Hooks.on("updateItem", item => {
     if (!activeActor || item?.parent?.uuid === activeActor.uuid) queueRefresh("items");
@@ -184,9 +189,18 @@ function registerRefreshHooks() {
     });
   }
   for (const hook of ["updateCombat", "deleteCombat", "createCombat"]) Hooks.on(hook, () => queueRefresh("combat"));
+  // Turn budgets may reset asynchronously after updateCombat. Watch the
+  // combatant document too so a refreshed budget is reflected when the actor's
+  // next turn begins, regardless of which automation module owns the reset.
+  Hooks.on("updateCombatant", combatant => {
+    if (!activeActor || combatant?.actor?.uuid === activeActor.uuid || combatant?.actorId === activeActor.id) queueRefresh("all");
+  });
   Hooks.on("createCombatant", combatant => queueDasInitiativeRequest(combatant));
-  // DAS publishes its action budget through the public UI API. These engine events
-  // invalidate the same item/readout views when an activity or turn resolves.
+  // D&D 5e's activity hook is the system-level signal shared by automation setups.
+  // Keep optional module hooks below as extra invalidation signals only.
+  Hooks.on("dnd5e.postUseActivity", () => queueRefresh("all"));
+  // DAS publishes its action budget through its own events. These are optional
+  // invalidation signals; the HUD remains functional when DAS is not installed.
   for (const hook of ["dnd5e-combat.resolution", "dnd5e-combat.eventTurn", "dnd5e-combat.masteryRest"])
     Hooks.on(hook, () => queueRefresh("all"));
   Hooks.on("canvasReady", () => queueRefresh("all"));
@@ -762,11 +776,40 @@ function refreshContext(sections = new Set(["all"])) {
     refreshInventoryEquipStates();
     refreshVisibleDrawerResourceIndicators();
   }
+  // Rebuild an open item drawer after relevant document/activity updates so its
+  // action-used state stays current. Preserve the user's search, tab, filters,
+  // and scroll position across the rebuild.
+  if (drawer && !drawer.hidden && (refreshItems || sections.has("favorites") || sections.has("effects") || sections.has("combat"))) {
+    refreshOpenItemDrawer(drawer);
+  }
   // Populate a brand-new NPC bar once; never reshuffle an existing/customized one.
   if (refreshAll || refreshActor) void maybeAutoFillNpcFavorites(activeActor, activeToken);
   if (refreshAll || refreshActor || sections.has("effects")) renderEffectsStrip();
   const movementMenu = hudRoot.querySelector("[data-movement-menu]");
   if ((refreshAll || refreshActor || sections.has("movement")) && movementMenu && !movementMenu.hidden) renderMovementMenu();
+}
+
+function refreshOpenItemDrawer(panel) {
+  const name = panel.dataset.currentDrawer;
+  if (!["spells", "features", "inventory"].includes(name)) return;
+  const state = {
+    scrollTop: panel.scrollTop,
+    search: panel.querySelector(".ahud-spell-search")?.value ?? "",
+    category: panel.querySelector(".ahud-spell-tab.is-active")?.dataset.category,
+    filters: [...panel.querySelectorAll(".ahud-spell-activation-filter.is-active")]
+      .map(button => [...button.classList].find(className => className.startsWith("is-") && className !== "is-active")?.slice(3))
+      .filter(Boolean)
+  };
+  openDrawer(name, true);
+  const refreshedPanel = hudRoot.querySelector("[data-drawer-panel]");
+  const search = refreshedPanel.querySelector(".ahud-spell-search");
+  if (search && state.search) {
+    search.value = state.search;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if (state.category) refreshedPanel.querySelector(`.ahud-spell-tab[data-category="${CSS.escape(state.category)}"]`)?.click();
+  for (const filter of state.filters) refreshedPanel.querySelector(`.ahud-spell-activation-filter.is-${CSS.escape(filter)}`)?.click();
+  refreshedPanel.scrollTop = state.scrollTop;
 }
 function getConfigDocument() {
   if (activeToken && !activeToken.document.actorLink) return activeToken.document;
@@ -3340,7 +3383,10 @@ function createAnchorTooltipPin(state) {
 
 function midiUsedAction(actor, type) {
   if (!actor) return false;
-  const api = game.modules?.get?.("midi-qol")?.api ?? globalThis.MidiQOL;
+  // Midi-QoL's API and flag scopes do not exist in DAS-only worlds. Do not even
+  // query actor flags there: Foundry throws when getFlag() receives an inactive scope.
+  if (game.modules?.get?.("midi-qol")?.active !== true) return false;
+  const api = game.modules.get("midi-qol")?.api ?? globalThis.MidiQOL;
   const methodNames = type === "bonus" ? ["hasUsedBonusAction"]
     : type === "reaction" ? ["hasUsedReaction"]
     : type === "action" ? ["hasUsedAction"] : [];
@@ -3351,8 +3397,7 @@ function midiUsedAction(actor, type) {
     } catch (_) { /* Continue to flags/effect-based fallbacks for other Midi-QoL versions. */ }
   }
 
-  const actions = foundry.utils.getProperty(actor, "flags.midi-qol.actions")
-    ?? actor.getFlag?.("midi-qol", "actions") ?? {};
+  const actions = foundry.utils.getProperty(actor, "flags.midi-qol.actions") ?? {};
   const candidates = type === "bonus"
     ? [actions.bonus, actions.bonusAction, actions.bonusActionsUsed, actions.bonusActionUsed]
     : type === "reaction"
@@ -3450,15 +3495,24 @@ async function useDasBasicAction(actor, kind, event) {
     return true;
   }
 
-  // Other DAS basic actions are activity-backed. Construct their official item
-  // data as an in-memory child document so the activity has the correct actor,
-  // while never embedding or saving the item on the actor.
-  const ItemClass = CONFIG.Item?.documentClass ?? globalThis.Item?.implementation;
-  if (typeof api.basics?.data !== "function" || typeof ItemClass !== "function") {
-    ui.notifications.warn(game.i18n.format("ACTION_HUD.dasActionMissing", { action: kind }));
-    return true;
+  // Prefer DAS's actor-owned action item when present. DAS resolves the Help
+  // usage message back to that embedded activity before applying its target mark;
+  // an in-memory item's UUID cannot be resolved by that listener. For actors
+  // without the item (notably NPCs), retain the itemless in-memory fallback.
+  let item = actor.items?.find?.(entry => entry.getFlag?.("dnd5e-combat", "basicAction") === kind)
+    ?? actor.items?.find?.(entry => entry.system?.identifier === `dnd5e-combat-${kind}`);
+  const isTemporaryHelp = kind === "help" && !item;
+  const helpTarget = isTemporaryHelp
+    ? [...(game.user.targets ?? [])].find(target => target?.actor && target !== activeToken)
+    : null;
+  if (!item) {
+    const ItemClass = CONFIG.Item?.documentClass ?? globalThis.Item?.implementation;
+    if (typeof api.basics?.data !== "function" || typeof ItemClass !== "function") {
+      ui.notifications.warn(game.i18n.format("ACTION_HUD.dasActionMissing", { action: kind }));
+      return true;
+    }
+    item = new ItemClass(api.basics.data(kind), { parent: actor });
   }
-  const item = new ItemClass(api.basics.data(kind), { parent: actor });
   const activity = getActivityValues(item)[0];
   if (!activity) {
     ui.notifications.warn(game.i18n.format("ACTION_HUD.dasActionMissing", { action: kind }));
@@ -3466,7 +3520,59 @@ async function useDasBasicAction(actor, kind, event) {
   }
   if (typeof api.antimagic?.use === "function") await api.antimagic.use(activity, { event });
   else await activity.use({ event });
+  // DAS's Help runtime normally finds the actor-embedded activity on the usage
+  // message. A temporary activity has no resolvable UUID, so mirror DAS's public
+  // help mark directly without embedding an action item on the helper.
+  if (isTemporaryHelp && helpTarget) await applyDasHelpMark(helpTarget, activeToken);
   return true;
+}
+
+async function applyDasHelpMark(targetToken, helperToken) {
+  const targetActor = targetToken?.actor;
+  const helperDocument = helperToken?.document ?? helperToken;
+  if (!targetActor || !helperDocument?.uuid) return false;
+  const gm = game.users?.activeGM;
+  if (gm && !gm.isSelf) {
+    const request = {
+      targetTokenUuid: targetToken.document?.uuid ?? targetToken.uuid,
+      helperTokenUuid: helperDocument.uuid,
+      userId: game.user.id
+    };
+    if (actionHudSocket?.executeAsGM) {
+      return actionHudSocket.executeAsGM("applyDasHelpMarkAsGM", request);
+    }
+    return gm.query(DAS_HELP_MARK_QUERY, request, { timeout: 10000 });
+  }
+  if (!gm && !(game.user.isGM || targetActor.isOwner)) {
+    console.warn(`${MODULE_ID} | Cannot apply the itemless DAS Help mark without an active GM or target ownership.`);
+    return false;
+  }
+  await createDasHelpMark(targetToken, helperDocument);
+  return true;
+}
+
+async function applyDasHelpMarkAsGM(request) {
+  if (!game.user.isGM || !dasApi()) return { applied: false, reason: "DAS Help marking requires the active GM." };
+  const user = game.users.get(request?.userId);
+  const helperDocument = await fromUuid(request?.helperTokenUuid).catch(() => null);
+  const targetToken = await fromUuid(request?.targetTokenUuid).catch(() => null);
+  if (!helperDocument?.actor || !targetToken?.actor || helperDocument.uuid === targetToken.uuid
+    || !user || !helperDocument.actor.testUserPermission(user, "OWNER")) {
+    return { applied: false, reason: "The Help request could not be verified." };
+  }
+  await createDasHelpMark(targetToken, helperDocument);
+  return { applied: true };
+}
+
+async function createDasHelpMark(targetToken, helperToken) {
+  const targetActor = targetToken?.actor;
+  if (!targetActor) return null;
+  const name = game.i18n.localize("ACTION_HUD.helpedAgainstAttacks");
+  return targetActor.createEmbeddedDocuments("ActiveEffect", [{
+    name, img: "icons/svg/aura.svg", transfer: false, disabled: false, statuses: [], changes: [],
+    showIcon: CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS,
+    flags: { "dnd5e-combat": { help: { helper: helperToken.uuid, disposition: helperToken.disposition } } }
+  }]);
 }
 
 async function useDasGrappleAction(actor, event) {
@@ -4410,6 +4516,7 @@ function registerShoveDefenseSocket() {
   if (globalThis.socketlib?.registerModule) {
     try {
       actionHudSocket = globalThis.socketlib.registerModule(MODULE_ID);
+      actionHudSocket.register("applyDasHelpMarkAsGM", applyDasHelpMarkAsGM);
       actionHudSocket.register("startLegacyShoveContestAsGM", startLegacyShoveContestAsGM);
       actionHudSocket.register("openShoveDefenseChoicePrompt", openShoveDefenseChoicePromptViaSocketlib);
       actionHudSocket.register("submitShoveDefenseChoiceAsGM", submitShoveDefenseChoiceAsGM);
@@ -6668,7 +6775,7 @@ async function consumeHelpAttackBenefit(workflow) {
     }
     for (const [actor, ids] of grouped) {
       if (game.user.isGM || actor.isOwner) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
-      else if (globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: ids });
+      else if (game.modules?.get?.("midi-qol")?.active && globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: ids });
     }
   } catch (error) { console.warn(`${MODULE_ID} | Could not consume Help attack benefit`, error); }
 }
@@ -6710,7 +6817,7 @@ async function consumeHelpSkillBenefitFromHook(args) {
     if (!effects.length) return;
     const ids = effects.map(effect => effect.id);
     if (game.user.isGM || actor.isOwner) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
-    else if (globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: ids });
+    else if (game.modules?.get?.("midi-qol")?.active && globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: ids });
   } catch (error) { console.warn(`${MODULE_ID} | Could not consume Help skill benefit`, error); }
 }
 
@@ -6723,7 +6830,7 @@ async function replaceActorActionEffects(actor, actionIds, sourceActorUuid = nul
   });
   if (!existing.length) return;
   if (game.user.isGM || actor.isOwner) await actor.deleteEmbeddedDocuments("ActiveEffect", existing.map(effect => effect.id));
-  else if (globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: existing.map(effect => effect.id) });
+  else if (game.modules?.get?.("midi-qol")?.active && globalThis.MidiQOL?.socket) await globalThis.MidiQOL.socket().executeAsGM("removeEffects", { actorUuid: actor.uuid, effects: existing.map(effect => effect.id) });
 }
 
 async function createActionEffect(actor, data) {
