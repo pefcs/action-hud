@@ -4,13 +4,13 @@ A compact, customizable action HUD for Foundry VTT V14 and D&D 5e 6.x, using a b
 
 ## Automation compatibility
 
-Action HUD supports either Midi-QoL or DAS · Core (`dnd5e-combat`) as the active automation engine. Favorite and drawer item uses go through the normal D&D 5e item workflow, so DAS can apply its activity automation, targeting, resource, and combat rules. When DAS is active, item availability indicators read its public activity verdict and turn budget API. The Combat Actions buttons for Dodge, Help, Dash, Disengage, Ready, Search, and Hide use DAS's direct budget API or in-memory activity data without adding action items to actors; the grapple button uses DAS Escape when the actor is grappled. DAS also requests initiative when combatants are added: active player owners receive a roll request, while actors without an active player owner are rolled automatically. When DAS is inactive, the existing Midi-QoL action tracking and combat-action behavior remain in use.
+Action HUD supports either Midi-QoL or DAS · Core (`dnd5e-combat`) as the active automation engine. Favorite and drawer item uses go through the normal D&D 5e item workflow, so DAS can apply its activity automation, targeting, resource, and combat rules. When DAS is active, item availability indicators read its public activity verdict and turn budget API. The Combat Actions buttons for Dodge, Help, Dash, Disengage, Ready, Search, and Hide use DAS's direct budget API or activity data without adding action items to actors; existing DAS action items are reused when present, and itemless Help applies DAS's compatible target mark directly. The grapple button uses DAS Escape when the actor is grappled. DAS also requests initiative when combatants are added: active player owners receive a roll request, while actors without an active player owner are rolled automatically. When DAS is inactive, the existing Midi-QoL action tracking and combat-action behavior remain in use.
 
 Action HUD does not draw a second combat bar, carousel, or sidebar tracker. It can be used alongside DAS · Combat UI with that module's action bar disabled while retaining its carousel and sidebar features.
 
 The Action HUD Settings dialog includes **Hide DAS action bar while Action HUD is enabled**. It hides only the DAS action bar for the current client and restores it automatically when Action HUD is turned off; it does not change DAS settings or hide the initiative carousel or party/sidebar UI.
 
-## Current stable build: 0.2.0
+## Current stable build: 0.2.3
 
 Spellbook, Features, and Inventory extensions now show a single horizontally scrollable row of item tiles. Hover cards align to the extension top and cap their height at the combined extension-plus-HUD height, scrolling internally when descriptions are longer.
 
