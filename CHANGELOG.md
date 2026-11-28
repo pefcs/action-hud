@@ -1,3 +1,16 @@
+Warning: truncated output (original token count: 11764)
+Total output lines: 511
+
+## 0.2.3
+- Refresh favorites and open spellbook, feature, and inventory drawers when actions resolve, tokens move, or combatant turn budgets update. Preserve the open drawer's search, tab, filters, and scroll position.
+
+## 0.2.2
+- Apply DAS Help marks without embedding DAS action items on actors, routing the effect to the active GM when needed.
+- Avoid Midi-QoL APIs and actor flag scopes when Midi-QoL is inactive; require an active Midi-QoL module before using its effect socket.
+
+## 0.2.1
+- Reuse an actor-owned DAS basic-action item when available so DAS runtime handlers can resolve its usage message and apply action-specific effects such as Help. Keep the in-memory fallback for actors without those items.
+
 ## 0.2.0
 
 ### Automation compatibility
@@ -227,77 +240,7 @@
 - Added keyboard-accessible activation and contextual tooltip guidance for both actions.
 
 ## 0.1.53
-- Tightened GM Encounter token rows: scene token thumbnails are clipped in fixed 24px containers, row/button content is constrained to the available width, and darker row backplates prevent portraits from visually bleeding across adjacent controls.
-
-## 0.1.52
-- Removed the redundant actor-name subtitle from GM Encounter token rows; only the on-scene token name is shown.
-- Fixed Open Tracker to activate Foundry V14's Combat Tracker sidebar tab instead of relying on the legacy ui.combat alias.
-- Added bulk Add All and Add Selected operations using a separate token selection control, while preserving each token's individual add/remove button.
-- Added Remove Fallen with confirmation. NPCs at 0 HP or explicitly defeated combatants are included; player characters at 0 HP are preserved unless explicitly marked defeated, allowing death-save turns to continue.
-
-## 0.1.50
-- Fixed saving-throw modifier display double-counting for some equipped item/effect bonuses. D&D 5e 6.x's prepared `save.value` is now treated as authoritative when present; `saveBonus` is only included when a prepared value is unavailable. Roll behavior is unchanged.
-
-## 0.1.49
-- Checks & Saves modifiers now reflect whether D&D 5e Proficiency Dice is enabled: normal mode shows a plain signed numeric modifier; proficiency-dice mode shows the effective proficiency dice formula plus the row's base ability modifier (for example, `1d6+2`, `2d6+3`, or `floor(1d6/2)+2` for half proficiency). Actual Foundry roll workflows are unchanged.
-
-## 0.1.48
-- Simplified Checks panel modifiers to show only the plain numeric bonus (for example, +3 or -1). Proficiency-die formulas remain part of the actual Foundry roll but are no longer appended to the HUD label.
-
-## 0.1.47
-- Fixed ability-check rolls in the Checks panel for D&D 5e 6.x by using `Actor5e.rollAbilityCheck` instead of the removed `rollAbilityTest` API. Skill checks and saving throws are unchanged; a guarded fallback remains for older systems.
-
-## 0.1.46
-- Checks & Saves now display proficiency markers using Foundry-style visual cues: filled circle for proficiency, star for expertise, and half-filled circle for half proficiency (including Bard Jack of All Trades where the system exposes it). Unproficient rows have no visible marker.
-- Added the current roll modifier beside each ability check, saving throw, and skill, including numeric proficiency/bonuses and proficiency-die notation when enabled.
-
-## 0.1.45
-- Slightly enlarged the spell-slot level badges and moved them toward the start of each level section, making the level easier to associate with its slot group while preserving the ring layout and Pact Magic spacing.
-
-## 0.1.44
-- Improved spell-slot level labels with larger high-contrast circular badges, keeping them in their existing positions between the regular slot ring and outer HUD edge.
-- Removed the confusing per-slot index from spell-slot hover labels; tooltips now identify the level and show available/expended status plus the remaining/max count.
-
-## 0.1.42
-- Removed the redundant "Inventory" heading from the Inventory extension so its height matches the icon-only Spellbook and Features extensions. Inventory category icons and weapon sets are unchanged.
-
-## 0.1.41
-- Spellbook, Features, and Inventory item grids now stay at one icon-row height and scroll horizontally when more items are available, instead of growing taller with the list.
-- Rich hover cards for items in those extensions align their top edge with the extension top and use the combined extension-plus-HUD height as their maximum height. Short cards remain content-sized; longer cards scroll internally.
-
-## 0.1.40
-- Narrowed rich item/effect tooltip cards to about 80% of their previous default width.
-- Added a lower maximum height to keep long descriptions from making cards excessively tall; metadata and description now scroll together inside the content region.
-- Kept short cards content-sized so they do not stretch to fill the maximum height. Existing left-side placement, pin control, and the updated Inventory armor icon remain unchanged.
-
-## 0.1.43
-- Features and Inventory grids now sort resource-bearing items (limited uses, charges, activity-use pools, and recharge abilities) first, alphabetically within that group; items with activities but no resource pool come next; passive/ordinary entries come last.
-- Spellbook ordering is unchanged.
-
-## 0.1.39
-- Moved the hover-card pin affordance to the bottom-right corner of the hovered tile, avoiding overlap with Inventory's top-right equip control.
-- Updated the Inventory Equipment/Armor category icon to `icons/equipment/chest/breastplate-cuirass-steel-grey.webp` for improved readability at small sizes.
-
-## 0.1.38
-- Moved transient rich item/effect hover cards to the left side of the overall HUD when there is usable space, keeping the details away from the cursor and menu tiles. Narrow layouts fall back to a safely clamped placement.
-- Moved the pin affordance out of the transient hover card and onto the item/effect tile currently being hovered. The card's own pin control remains available while pinned so it can be unpinned later; using the pin never activates the underlying item.
-
-## 0.1.37
-- Inventory consumable tiles now show a separate stack-quantity badge when quantity is greater than one, independent of the item's own uses/charges. The quantity badge is intentionally not shown on Favorites.
-- Moved the Inventory tile equip toggle to the top-right corner so it no longer overlaps use/recharge indicators. Action-economy markers were shifted to the lower-left to avoid collisions with the equip and quantity badges.
-- Updated Inventory category icons for Weapons, Equipment/Armor, Consumables, and Other to the supplied Foundry artwork; changed Features → Other to the supplied gold cog icon.
-
-## 0.1.36
-- Resource counters and recharge indicators are now visible in Spellbook, Features, and Inventory item tiles as well as Favorites; open drawers refresh badge values after item/resource updates without resetting search or category selection.
-- Features tabs now use the actual class, subclass, race/species, and background item images and names. Multiclass tabs pair each subclass next to its class when D&D 5e's classIdentifier relationship is available; empty categories are hidden and Other remains last.
-- Moved Collapse to a small button at the top-left corner of the expanded HUD and reordered the main controls: Spellbook, Inventory, Features, Combat Actions, Checks, Settings, Lock, Quick Dice, then GM-only tools and the GM/token switch.
-- Kept the existing teal/charcoal styling and weapon-set toolbar behavior.
-
-## 0.1.35
-- Expanded Smarter Favorites indicators to support D&D 5e 6.x Activity Uses pools, including each pool's remaining/max count and recharge information in its tooltip.
-- Item-level uses and recharge are now shown independently instead of one hiding the other.
-- Stacked compact resource badges in the favorite slot; additional badges are summarized in a +N badge with a tooltip listing the remaining resources.
-- The unavailable visual state now dims a slot only when all displayed resource pools are unavailable. Native item/activity use and Midi-QoL workflows remain unchanged.
+- Tightened GM Encounter token rows: scene token thumbnails are clipped in fixed 24px containers, row/button content is constrained to the available width, and darker row backplates prevent portraits from visual…1764 tokens truncated…ity use and Midi-QoL workflows remain unchanged.
 
 ## 0.1.34
 - Added Inventory Weapon Sets: three paired main-hand/off-hand sets by default, with a + button to add up to nine sets.
