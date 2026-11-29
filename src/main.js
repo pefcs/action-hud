@@ -11,6 +11,12 @@ const DAS_HELP_MARK_QUERY = `${MODULE_ID}.applyDasHelpMark`;
 let hudRoot = null;
 let activeActor = null;
 let activeToken = null;
+let tokenActor = null;
+let activeShapeContext = null;
+let formBarMode = "form";
+let formBarTokenKey = null;
+let regularBarSelection = 1;
+let regularBarContextKey = null;
 let hudResizeObserver = null;
 let gmMode = false;
 let collapsed = false;
@@ -33,6 +39,9 @@ let gmTokenSearchQuery = "";
 let gmTokenFilter = "all";
 const gmEncounterSelectedTokenIds = new Set();
 const npcAutoFillInProgress = new Set();
+const formFavoriteInitialization = new Map();
+const temporaryFormFavoriteDefaults = new Map();
+const discardedFormActors = new Set();
 const pendingDasInitiative = new Map();
 const dasInitiativeTimers = new Map();
 const requestedDasInitiativeActors = new Map();
@@ -166,20 +175,23 @@ function registerRefreshHooks() {
     } else queueRefresh("all");
   });
   Hooks.on("updateActor", actor => {
-    if (!activeActor || actor?.uuid === activeActor.uuid) queueRefresh("actor");
+    if (!actor?.isPolymorphed) discardTemporaryFormFavorites(actor);
+    if (!activeActor || actor?.uuid === activeActor.uuid || actor?.uuid === tokenActor?.uuid) queueRefresh("all");
   });
   Hooks.on("updateToken", (token, changes) => {
     const activeTokenId = activeToken?.document?.id ?? activeToken?.id;
     const changedTokenId = token?.id ?? token?.document?.id;
     if (activeTokenId == null || String(activeTokenId) !== String(changedTokenId)) return;
     const changedFields = changes ?? {};
-    if (Object.prototype.hasOwnProperty.call(changedFields, "actorId") || Object.prototype.hasOwnProperty.call(changedFields, "actorLink")) {
+    if (Object.prototype.hasOwnProperty.call(changedFields, "actorId") || Object.prototype.hasOwnProperty.call(changedFields, "actorLink")
+      || Object.keys(changedFields).some(key => key === "delta" || key.startsWith("delta.") || key.startsWith("flags.dnd5e."))) {
       queueRefresh("all");
     } else if (Object.prototype.hasOwnProperty.call(changedFields, "movementAction")) queueRefresh("movement", "favorites");
     // Token movement can change DAS movement budgets and other action availability
     // even when no actor field changes. Coalesce the frequent position updates.
     else queueRefresh("favorites", "movement");
   });
+  Hooks.on("deleteActor", actor => discardTemporaryFormFavorites(actor, true));
   Hooks.on("updateItem", item => {
     if (!activeActor || item?.parent?.uuid === activeActor.uuid) queueRefresh("items");
   });
@@ -252,9 +264,17 @@ function createHud() {
         </button>
       </section>
       <div class="ahud-character">
-        <button class="ahud-portrait" type="button" data-action="open-sheet" title="Open actor sheet"><img alt="" /></button>
+        <div class="ahud-portrait-wrap">
+          <div class="ahud-bar-selectors" role="group" aria-label="Favorite bars">
+            ${[1, 2, 3, 4, 5].map(bar => `<button type="button" class="ahud-bar-selector" data-action="select-bar" data-bar="${bar}" aria-pressed="${bar === 1}" title="Favorites bar ${bar}">${bar}</button>`).join("")}
+            <button type="button" class="ahud-bar-selector ahud-shapeshift-selector" data-action="select-bar" data-bar="S" aria-pressed="false" title="Shapeshift bar" hidden>S</button>
+          </div>
+          <button class="ahud-portrait" type="button" data-action="open-sheet" title="Open actor sheet"><img alt="" /></button>
+          <button type="button" class="ahud-revert-shapeshift" data-action="revert-shapeshift" title="Revert shapeshift" aria-label="Revert shapeshift" hidden><i class="fas fa-backward" aria-hidden="true"></i></button>
+        </div>
         <div class="ahud-identity">
-          <div class="ahud-name">No actor selected</div><div class="ahud-subline"></div>
+          <div class="ahud-name-row"><div class="ahud-name">No actor selected</div></div>
+          <div class="ahud-subline"></div>
           <div class="ahud-statline">
             <span class="ahud-stat-badge" title="Armor Class"><i class="fas fa-shield-alt"></i><b data-stat="ac">—</b></span>
             <button class="ahud-movement" type="button" data-action="movement-menu" title="Select movement type" aria-haspopup="true" aria-expanded="false">
@@ -367,6 +387,8 @@ function bindHudEvents() {
     if (action === "collapse") setCollapsed(true);
     else if (action === "expand") setCollapsed(false);
     else if (action === "lock") setLocked(!locked);
+    else if (action === "select-bar") selectFavoriteBar(event.target.closest("[data-bar]")?.dataset.bar);
+    else if (action === "revert-shapeshift") await revertShapeshift();
     else if (action === "open-sheet") activeActor?.sheet?.render(true);
     else if (action === "hp-globe") {
       if (!activeActor) return;
@@ -688,8 +710,26 @@ function refreshContext(sections = new Set(["all"])) {
   const refreshItems = refreshAll || refreshActor || sections.has("items");
   const refreshFavoritesSection = refreshItems || sections.has("favorites") || sections.has("effects") || sections.has("combat");
   activeToken = getControlledOwnedToken();
+  tokenActor = activeToken?.actor ?? null;
+  activeShapeContext = getShapeshiftContext(tokenActor);
+  const barOwner = activeShapeContext?.originalActor ?? tokenActor ?? getAssignedActor();
+  const barContextKey = `${activeToken?.document?.uuid ?? activeToken?.id ?? "assigned"}:${barOwner?.uuid ?? barOwner?.id ?? "none"}`;
+  if (regularBarContextKey !== barContextKey) regularBarSelection = 1;
+  regularBarContextKey = barContextKey;
+  if (activeShapeContext) {
+    const key = `${activeToken.document?.uuid ?? activeToken.id}:${tokenActor.uuid}`;
+    if (formBarTokenKey !== key) {
+      formBarMode = "form";
+      if (tokenActor?.uuid) discardedFormActors.delete(tokenActor.uuid);
+    }
+    formBarTokenKey = key;
+  } else {
+    formBarTokenKey = null;
+    formBarMode = "form";
+  }
   if (game.user.isGM && gmMode) activeActor = null;
-  else if (activeToken) activeActor = activeToken.actor;
+  else if (activeShapeContext && formBarMode === "original") activeActor = activeShapeContext.originalActor;
+  else if (activeToken) activeActor = tokenActor;
   else activeActor = getAssignedActor();
 
   // Popups are bound to the actor/token context they were opened for. Close them
@@ -713,6 +753,23 @@ function refreshContext(sections = new Set(["all"])) {
   hudRoot.classList.toggle("is-gm", isGMBar);
   hudRoot.classList.toggle("is-unavailable", !canAct);
   const portrait = hudRoot.querySelector(".ahud-portrait img");
+  const shapeshiftSelector = hudRoot.querySelector('[data-bar="S"]');
+  shapeshiftSelector.hidden = !activeShapeContext || isGMBar;
+  hudRoot.querySelector('[data-action="revert-shapeshift"]').hidden = !activeShapeContext || isGMBar;
+  const selectedBar = isFormBarView() ? "S" : String(regularBarSelection);
+  hudRoot.querySelectorAll(".ahud-bar-selector").forEach(button => {
+    const selected = button.dataset.bar === selectedBar;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    const label = button.dataset.bar === "S"
+      ? game.i18n.localize("ACTION_HUD.shapeshiftBar")
+      : game.i18n.format("ACTION_HUD.favoritesBar", { number: button.dataset.bar });
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  });
+  const revertButton = hudRoot.querySelector('[data-action="revert-shapeshift"]');
+  revertButton.title = game.i18n.localize("ACTION_HUD.revertShapeshift");
+  revertButton.setAttribute("aria-label", revertButton.title);
   const fallbackPortrait = "icons/svg/mystery-man.svg";
   if (isGMBar) {
     // In the GM bar, prefer the GM's assigned character portrait, then the GM
@@ -783,10 +840,77 @@ function refreshContext(sections = new Set(["all"])) {
     refreshOpenItemDrawer(drawer);
   }
   // Populate a brand-new NPC bar once; never reshuffle an existing/customized one.
-  if (refreshAll || refreshActor) void maybeAutoFillNpcFavorites(activeActor, activeToken);
+  if ((refreshAll || refreshActor) && !activeShapeContext) void maybeAutoFillNpcFavorites(activeActor, activeToken);
+  if (activeShapeContext && formBarMode === "form") void ensureTemporaryFormFavorites(activeShapeContext.formActor);
   if (refreshAll || refreshActor || sections.has("effects")) renderEffectsStrip();
   const movementMenu = hudRoot.querySelector("[data-movement-menu]");
   if ((refreshAll || refreshActor || sections.has("movement")) && movementMenu && !movementMenu.hidden) renderMovementMenu();
+}
+
+function getShapeshiftContext(actor) {
+  if (!actor?.isPolymorphed) return null;
+  const options = actor.getFlag?.("dnd5e", "transformOptions") ?? actor.flags?.dnd5e?.transformOptions;
+  const preset = options?.preset;
+  if (!["polymorph", "wildshape"].includes(preset)) return null;
+  const originalId = actor.getFlag?.("dnd5e", "originalActor") ?? actor.flags?.dnd5e?.originalActor;
+  const originalActor = game.actors?.get?.(originalId);
+  if (!originalActor || originalActor.uuid === actor.uuid) return null;
+  return { formActor: actor, originalActor, preset };
+}
+
+function isFormBarView() {
+  return Boolean(activeShapeContext && formBarMode === "form" && activeActor?.uuid === activeShapeContext.formActor.uuid);
+}
+
+function selectFavoriteBar(bar) {
+  if (["1", "2", "3", "4", "5"].includes(bar)) {
+    regularBarSelection = Number(bar);
+    formBarMode = "original";
+  } else if (bar === "S" && activeShapeContext) formBarMode = "form";
+  else return;
+  refreshContext(new Set(["all"]));
+}
+
+async function revertShapeshift() {
+  if (!activeShapeContext || !tokenActor?.isPolymorphed) return;
+  try {
+    await tokenActor.revertOriginalForm({ renderSheet: false });
+  } catch (error) {
+    console.error(`${MODULE_ID} | Could not revert shapeshift`, error);
+    ui.notifications.error(game.i18n.localize("ACTION_HUD.revertShapeshiftFailed"));
+  }
+}
+
+function discardTemporaryFormFavorites(actor, force = false) {
+  if (!actor?.uuid) return;
+  if (force || !actor.isPolymorphed) discardedFormActors.add(actor.uuid);
+  formFavoriteInitialization.delete(actor.uuid);
+  temporaryFormFavoriteDefaults.delete(actor.uuid);
+  if (!force && !actor.isPolymorphed && Array.isArray(actor.getFlag?.(MODULE_ID, "formFavorites"))) {
+    void actor.unsetFlag(MODULE_ID, "formFavorites");
+  }
+}
+
+function ensureTemporaryFormFavorites(actor) {
+  if (!actor?.uuid || Array.isArray(actor.getFlag?.(MODULE_ID, "formFavorites"))) return Promise.resolve();
+  const pending = formFavoriteInitialization.get(actor.uuid);
+  if (pending) return pending;
+  discardedFormActors.delete(actor.uuid);
+  const favorites = temporaryFormFavoriteDefaults.get(actor.uuid) ?? buildNpcAutoFillFavorites(actor);
+  temporaryFormFavoriteDefaults.set(actor.uuid, favorites);
+  const initialization = (async () => {
+    if (Array.isArray(actor.getFlag?.(MODULE_ID, "formFavorites"))) return;
+    await actor.setFlag(MODULE_ID, "formFavorites", favorites);
+    if (discardedFormActors.has(actor.uuid) || !actor.isPolymorphed) {
+      await actor.unsetFlag(MODULE_ID, "formFavorites").catch(() => {});
+      discardTemporaryFormFavorites(actor);
+      return;
+    }
+    if (isFormBarView() && activeShapeContext?.formActor.uuid === actor.uuid) renderFavorites();
+  })().catch(error => console.warn(`${MODULE_ID} | Could not initialize temporary form favorites`, error))
+    .finally(() => formFavoriteInitialization.delete(actor.uuid));
+  formFavoriteInitialization.set(actor.uuid, initialization);
+  return initialization;
 }
 
 function refreshOpenItemDrawer(panel) {
@@ -812,6 +936,7 @@ function refreshOpenItemDrawer(panel) {
   refreshedPanel.scrollTop = state.scrollTop;
 }
 function getConfigDocument() {
+  if (isFormBarView()) return activeShapeContext.formActor;
   if (activeToken && !activeToken.document.actorLink) return activeToken.document;
   return activeActor;
 }
@@ -917,13 +1042,25 @@ async function maybeAutoFillNpcFavorites(actor, token) {
 }
 function getFavorites() {
   const doc = getConfigDocument();
-  const favs = doc?.getFlag(MODULE_ID, "favorites");
+  const formFavorites = isFormBarView();
+  const barFlag = regularBarSelection === 1 ? "favorites" : `favorites${regularBarSelection}`;
+  let favs = doc?.getFlag(MODULE_ID, formFavorites ? "formFavorites" : barFlag);
+  if (formFavorites && !Array.isArray(favs)) {
+    if (!temporaryFormFavoriteDefaults.has(doc.uuid)) temporaryFormFavoriteDefaults.set(doc.uuid, buildNpcAutoFillFavorites(doc));
+    favs = temporaryFormFavoriteDefaults.get(doc.uuid);
+    void ensureTemporaryFormFavorites(doc);
+  }
   return Array.from({ length: SLOT_COUNT }, (_, i) => favs?.[i] ?? null);
 }
 async function saveFavorites(favorites) {
   const doc = getConfigDocument();
   if (!doc) return ui.notifications.warn("Select an actor or token before editing favorites.");
-  await doc.setFlag(MODULE_ID, "favorites", Array.from({ length: SLOT_COUNT }, (_, i) => favorites[i] ?? null));
+  const formFavorites = isFormBarView();
+  const barFlag = regularBarSelection === 1 ? "favorites" : `favorites${regularBarSelection}`;
+  if (formFavorites) await ensureTemporaryFormFavorites(doc);
+  const saved = Array.from({ length: SLOT_COUNT }, (_, i) => favorites[i] ?? null);
+  await doc.setFlag(MODULE_ID, formFavorites ? "formFavorites" : barFlag, saved);
+  if (formFavorites) temporaryFormFavoriteDefaults.set(doc.uuid, saved);
   renderFavorites();
 }
 function getResourceUseCount(uses) {
@@ -7369,7 +7506,16 @@ async function resetFavorites() {
   const confirmed = await confirmHudDialog("Reset favorites?", `<p>${game.i18n.localize("ACTION_HUD.resetConfirm")}</p>`);
   if (!confirmed) return;
   const doc = getConfigDocument();
-  if (doc) await doc.unsetFlag(MODULE_ID, "favorites");
+  if (doc) {
+    const formFavorites = isFormBarView();
+    const barFlag = regularBarSelection === 1 ? "favorites" : `favorites${regularBarSelection}`;
+    if (formFavorites) await ensureTemporaryFormFavorites(doc);
+    await doc.unsetFlag(MODULE_ID, formFavorites ? "formFavorites" : barFlag);
+    if (formFavorites) {
+      temporaryFormFavoriteDefaults.delete(doc.uuid);
+      void ensureTemporaryFormFavorites(doc);
+    }
+  }
   renderFavorites();
 }
 function openSettings() {

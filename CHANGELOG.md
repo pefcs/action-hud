@@ -1,3 +1,10 @@
+## 0.2.5
+- Add five persistent favorites bars per actor with numbered selectors; supported Polymorph and Wild Shape forms use a separate S bar by default.
+- Add a HUD revert control for supported shapeshifts, using D&D 5e's native revert workflow.
+
+## 0.2.4
+- Add an editable temporary favorites bar for D&D 5e Polymorph and Wild Shape presets, with automatic form-action favorites and a switch back to the original actor bar. Temporary favorites disappear when the transformation ends; the original bar remains editable and unchanged.
+
 ## 0.2.3
 - Refresh favorites and open spellbook, feature, and inventory drawers when actions resolve, tokens move, or combatant turn budgets update. Preserve the open drawer's search, tab, filters, and scroll position.
 

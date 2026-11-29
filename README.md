@@ -10,7 +10,7 @@ Action HUD does not draw a second combat bar, carousel, or sidebar tracker. It c
 
 The Action HUD Settings dialog includes **Hide DAS action bar while Action HUD is enabled**. It hides only the DAS action bar for the current client and restores it automatically when Action HUD is turned off; it does not change DAS settings or hide the initiative carousel or party/sidebar UI.
 
-## Current stable build: 0.2.3
+## Current stable build: 0.2.5
 
 Spellbook, Features, and Inventory extensions now show a single horizontally scrollable row of item tiles. Hover cards align to the extension top and cap their height at the combined extension-plus-HUD height, scrolling internally when descriptions are longer.
 
@@ -22,7 +22,8 @@ The original HUD behavior was tested with Midi-QoL 14.6.5. DAS-specific paths us
 - A left-side scene-control button toggles the HUD for each client, available to both players and the GM. The Ctrl+Shift+H keybinding remains available.
 - Player actor fallback when no token is selected, with favorite actions disabled until an owned token is selected.
 - GM bar automatically changes to the selected token's bar on canvas selection and returns to the GM bar when the selection is cleared.
-- Twelve favorite slots in two rows, including drag-and-drop from item sheets and HUD drawers, rearrangement between slots, and visible drop-target highlighting. Favorite badges show item-level limited uses and recharge state as well as D&D 5e 6.x Activity Uses pools, where configured. A brand-new empty NPC bar is auto-filled once with up to 12 prioritized combat items; existing or customized bars are never overwritten, and player-character bars are unchanged.
+- Five persistent favorites bars per actor, each with twelve slots in two rows and a numbered selector above the portrait. Bars support drag-and-drop from item sheets and HUD drawers, rearrangement between slots, and visible drop-target highlighting. Favorite badges show item-level limited uses and recharge state as well as D&D 5e 6.x Activity Uses pools, where configured. A brand-new empty NPC first bar is auto-filled once with up to 12 prioritized combat items; existing or customized bars are never overwritten, and player-character bars are unchanged.
+- Polymorph and Wild Shape presets get a temporary, editable S bar that is automatically filled from the transformed actor's actions. Select the numbered bars or S while transformed; the original actor favorites remain unchanged, and the temporary bar is discarded when the transformation ends. A HUD revert button uses D&D 5e's native reversion workflow. Appearance-only and default transformations do not create an S bar.
 - Inventory Weapon Sets: three main-hand/off-hand pairs by default, with optional additional sets up to nine; drag weapons/shields to assign, click a pair to equip, and right-click a slot to remove after confirmation. Two-handed weapons visually occupy both slots, while non-weapon gear and Unarmed Strike are never changed.
 - Quick Dice drawer on both player and GM bars: click d4/d6/d8/d10/d12/d20 to add or increment that die in an editable formula, choose Normal/Advantage/Disadvantage, and post the result to chat using the current chat roll visibility setting. Advantage/disadvantage applies to the first d20 term in the formula.
 - Distinctive left-to-right HUD sections for HP, character statistics, favorites/tools, and spell resources.
